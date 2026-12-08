@@ -8,10 +8,10 @@ import net.minecraftforge.forgedev.Util;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.logging.LogLevel;
 import org.gradle.api.provider.Property;
+import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Optional;
-import org.gradle.api.tasks.OutputFiles;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 import org.gradle.process.ExecResult;
@@ -22,11 +22,12 @@ import javax.inject.Inject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 
 @DisableCachingByDefault(because = "Part of the setup task for each workspace, don't think it's cacheable")
 public abstract class ApplyPatches extends BaseDiffPatchExec {
     public abstract @InputFiles @PathSensitive(PathSensitivity.RELATIVE) ConfigurableFileCollection getPatches();
-    public abstract @OutputFiles @Optional ConfigurableFileCollection getRejects();
+    public abstract @Internal ConfigurableFileCollection getRejects();
 
     // Patch specific
     public abstract @Input Property<Boolean> getFailOnError();
@@ -86,6 +87,22 @@ public abstract class ApplyPatches extends BaseDiffPatchExec {
     protected @Nullable ExecResult exec() throws IOException {
         ExecResult result = null;
         var output = getOutput().getAsFile().get();
+
+        // diffpatch treats the rejects target as an archive (single file) when its name
+        // ends in .jar/.zip, and as a folder otherwise; a folder target that does not
+        // exist yet is mis-detected as a single file, which then fails to cast to a
+        // MultiOutput (ClassCastException). Ensure the right thing exists first: the
+        // directory itself for a folder target, or its parent for an archive target.
+        if (!getRejects().isEmpty()) {
+            var rejects = getRejects().getSingleFile().toPath();
+            String name = rejects.getFileName().toString().toLowerCase(Locale.ROOT);
+            if (name.endsWith(".jar") || name.endsWith(".zip")) {
+                if (rejects.getParent() != null)
+                    Files.createDirectories(rejects.getParent());
+            } else {
+                Files.createDirectories(rejects);
+            }
+        }
 
         // No patches, not sure when this would ever come up, but isn't hard to support
         if (this.getPatches().isEmpty()) {

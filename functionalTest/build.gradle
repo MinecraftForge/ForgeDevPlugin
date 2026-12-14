@@ -1,0 +1,34 @@
+plugins {
+    id 'groovy'
+    alias libs.plugins.licenser
+    alias libs.plugins.gitversion
+}
+
+license {
+    header = file('../LICENSE-header.txt')
+    newLine = false
+    exclude '**/*.properties'
+}
+
+group = 'net.minecraftforge'
+version = gitversion.version
+
+repositories {
+    mavenCentral()
+    gradlePluginPortal()
+    maven { url = uri('https://maven.minecraftforge.net/') }
+}
+
+dependencies {
+    testImplementation project(':')
+    testImplementation gradleTestKit()
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation localGroovy()
+
+    testRuntimeOnly(project(path: ':', configuration: 'pluginMetadata'))
+}
+
+test {
+    useJUnitPlatform()
+}

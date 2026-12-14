@@ -16,7 +16,7 @@ plugins {
 gradleutils.displayName = 'ForgeDev'
 description = "Forge's Gradle plugin to initialize and streamline the development of Minecraft Forge and its loader."
 group = 'net.minecraftforge'
-version = gitversion.tagOffset
+version = gitversion.version
 
 println "Version: $version"
 
@@ -76,9 +76,17 @@ changelog {
     fromBase()
 }
 
+configurations {
+    pluginMetadata
+}
+
+artifacts {
+    pluginMetadata(tasks.named('pluginUnderTestMetadata').map { it.outputs.files.singleFile })
+}
+
 gradlePlugin {
     website = gitversion.url
-    vcsUrl = gitversion.url + '.git'
+    vcsUrl = gitversion.url.map { it + '.git' }
 
     plugins {
         register('forgedev') {

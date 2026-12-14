@@ -38,6 +38,7 @@ import org.gradle.api.file.ProjectLayout;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.ProviderFactory;
+import net.minecraftforge.forgedev.tasks.publish.PublishHelper;
 import org.gradle.api.specs.Spec;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.bundling.AbstractArchiveTask;
@@ -528,6 +529,29 @@ public abstract class ForgeDevExtension {
                 cfg.attributes(attr -> attr.attribute(FILE_TYPE, name));
             });
         });
+    }
+    // endregion ===========================================================
+
+    // region Publish =====================================================
+    /// A lazy, per-project helper for the "skip if already published (and unchanged)" feature and its
+    /// report. Obtain it with `forgedev.publishHelper()`, then:
+    /// - `allUnpublished()` — apply the publish/skip decision to every maven publish task on
+    ///   this project and register its `publishReportData` task.
+    /// - `getUnpublished()` — the `Spec` for a single task:
+    ///   `task.onlyIf(forgedev.publishHelper().getUnpublished())`.
+    /// - `getData()` — this project's `publishReportData` task.
+    /// - `getReport()` — the `publishReport` task (this project's own data by default;
+    ///   on the root it automatically includes every sub-project).
+    ///
+    /// The publish/skip decision lives in `PublishChanged` (single source of truth) so the
+    /// `onlyIf` predicate and the report table share one implementation and never diverge.
+    /// Everything here is isolated-projects safe: it only touches the project it is called on, and the
+    /// cross-project report rows are exchanged as files via `provideFile`/`consumeFile`.
+    private @Nullable PublishHelper publishHelper;
+    public PublishHelper publishHelper() {
+        if (this.publishHelper == null)
+            this.publishHelper = getObjects().newInstance(PublishHelper.class, this, this.project, this.isCi);
+        return this.publishHelper;
     }
     // endregion ===========================================================
 }

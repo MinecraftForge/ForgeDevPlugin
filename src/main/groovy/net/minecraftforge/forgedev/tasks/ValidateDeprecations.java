@@ -77,20 +77,26 @@ public abstract class ValidateDeprecations extends DefaultTask {
         int forRemoval = values.indexOf("forRemoval");
         int since = values.indexOf("since");
         if ("Ljava/lang/Deprecated;".equals(annotation.desc) && forRemoval != -1 && since != -1 && values.size() >= 4 && (Boolean)values.get(forRemoval + 1) == true) {
-            var oldVersion = MinecraftVersion.from(values.get(since + 1).toString());
-            int[] split = splitDots(oldVersion.toString());
-            if (split.length < 2) return;
-            var removeVersion = MinecraftVersion.from(split[0] + "." + (split[1] + 1));
+            // 'since' is the last Minecraft version this member ships in; it must be removed in the next version
+            var removeVersion = MinecraftVersion.from(getNextVersion(values.get(since + 1).toString()));
             if (removeVersion.compareTo(mcVer) <= 0)
                 errors.add(new String[]{marker, removeVersion.toString()});
         }
     }
 
-    private static int[] splitDots(String version) {
-        var pts = version.split("\\.");
-        var values = new int[pts.length];
-        for (int x = 0; x < pts.length; x++)
-            values[x] = Integer.parseInt(pts[x]);
-        return values;
+    /**
+     * Computes the Minecraft version immediately after the given one.
+     * Old-style {@code 1.x[.y]} versions bump the last component, e.g. {@code 1.21.1 -> 1.21.2}.
+     * New-style {@code {year}.{quarter}} versions bump the quarter, rolling over to the next year after the fourth, e.g. {@code 26.3 -> 26.4 -> 27.1}.
+     */
+    public static String getNextVersion(String version) {
+        if (version.startsWith("1.")) {
+            int dot = version.lastIndexOf('.');
+            return version.substring(0, dot + 1) + (Integer.parseInt(version.substring(dot + 1)) + 1);
+        }
+        var parts = version.split("\\.");
+        int year = Integer.parseInt(parts[0]);
+        int quarter = Integer.parseInt(parts[1]);
+        return quarter == 4 ? (year + 1) + ".1" : year + "." + (quarter + 1);
     }
 }

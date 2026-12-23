@@ -32,6 +32,8 @@ public class PublishHelper {
     private final Project project;
     private final Provider<Boolean> isCi;
 
+    private @Nullable String checkUrl;
+
     private @Nullable TaskProvider<PublishReportDataTask> data;
     private @Nullable TaskProvider<RootPublishReportTask> report;
 
@@ -42,18 +44,33 @@ public class PublishHelper {
         this.isCi = isCi;
     }
 
+    /// Sets the repository URL used for the "is it already published?" check.
+    /// When set, both the `onlyIf` skip logic and the publish report check this URL
+    /// instead of the publish target repository.
+    ///
+    /// Must be called before `allUnpublished()` or `getData()` to take effect.
+    public void setCheckUrl(String url) {
+        this.checkUrl = url;
+    }
+
+    @Nullable
+    String getCheckUrl() {
+        return this.checkUrl;
+    }
+
     /// Returns the `Spec` implementing the publish/skip decision, for applying to a
     /// *specific* publish task: `task.onlyIf(forgedev.publishHelper().getUnpublished())`.
     ///
     /// Non-maven-publish tasks always pass (return `true`), so the spec is safe to apply broadly.
     public Spec<Task> getUnpublished() {
         var isCi = this.isCi;
+        var checkUrl = this.checkUrl;
         return task -> {
             if (!(task instanceof PublishToMavenRepository pubTask))
                 return true; // not a maven publish task; let it run
             // Derives everything from the publish task's own state (no Project), so the spec stays
             // configuration-cache compatible even though it is evaluated at execution time.
-            return PublishChanged.isPublished(pubTask, isCi.get()).publish();
+            return PublishChanged.isPublished(pubTask, isCi.get(), checkUrl).publish();
         };
     }
 
@@ -74,6 +91,8 @@ public class PublishHelper {
     public TaskProvider<PublishReportDataTask> getData() {
         if (this.data == null) {
             this.data = this.project.getTasks().register("publishReportData", PublishReportDataTask.class, this.isCi);
+            if (this.checkUrl != null)
+                this.data.configure(task -> task.getCheckUrl().convention(this.checkUrl));
             // Expose the output file as an artifact; the provider keeps the task as a build dependency.
             this.ext.provideFile("publishReport", this.data.flatMap(PublishReportDataTask::getOutputFile));
             // The publish tasks must run after the data task so the report reads the pre-publish state.
@@ -96,6 +115,9 @@ public class PublishHelper {
             this.report = this.project.getTasks().register("publishReport", RootPublishReportTask.class, task -> {
                 // By default, report this project's own data.
                 task.getReportFiles().from(getData().flatMap(PublishReportDataTask::getOutputFile));
+                // Print the full per-artifact table when the property is set.
+                if (this.project.hasProperty("publishReportVerbose"))
+                    task.getVerbose().set(true);
                 // Automatically include sub-projects when the report lives on the root project.
                 if (this.project == this.project.getRootProject())
                     task.includeSubProjects();

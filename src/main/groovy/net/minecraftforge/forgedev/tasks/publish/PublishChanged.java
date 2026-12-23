@@ -15,6 +15,8 @@ import org.gradle.api.publish.maven.tasks.PublishToMavenRepository;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.bundling.AbstractArchiveTask;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.File;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -57,10 +59,12 @@ final class PublishChanged {
     ///
     /// @param task the maven publish task being evaluated.
     /// @param isCi whether we are running on CI.
+    /// @param checkUrl the repository URL to check for publication status, or `null` to use the
+    ///                 task's own repository URL.
     /// @return the decision and its reason.
-    static Result isPublished(PublishToMavenRepository task, boolean isCi) {
+    static Result isPublished(PublishToMavenRepository task, boolean isCi, @Nullable String checkUrl) {
         var pub = task.getPublication();
-        String repoUrl = task.getRepository().getUrl().toString();
+        String repoUrl = checkUrl != null ? checkUrl : task.getRepository().getUrl().toString();
         String version = pub.getVersion() != null ? pub.getVersion().toString() : "unknown";
         return isPublished(pub.getGroupId(), pub.getArtifactId(), version, repoUrl, findLocalJar(pub), isCi, task.getProject().getBuildDir());
     }
@@ -77,7 +81,7 @@ final class PublishChanged {
     /// @param groupId    the publication group id (dots kept; converted to slashes for the URL here).
     /// @param artifactId the publication artifact id.
     /// @param version    the publication version.
-    /// @param repoUrl    the repository URL.
+    /// @param repoUrl    the repository URL to check against for publication status.
     /// @param localJar   the locally built main jar, or `null` if none could be located.
     /// @param isCi       whether we are running on CI.
     /// @param cacheDir   the directory to cache downloaded remote artifacts in.
@@ -87,20 +91,20 @@ final class PublishChanged {
         String base = repoUrl + "/" + group + "/" + artifactId + "/" + version + "/" + artifactId + "-" + version;
 
         if (!exists(base + ".pom"))
-            return new Result(true, false, false, "Not published yet");
+            return new Result(true, false, false, "missing");
 
         // A remote repository on CI: trust the artifact that was (or will be) published by this pipeline.
         if (!repoUrl.startsWith("file:") && isCi)
-            return new Result(false, true, false, "Published (remote repo on CI: assume up to date)");
+            return new Result(false, true, false, "identical");
 
         // Local repository or not on CI: re-check the actual content.
         if (localJar == null)
-            return new Result(true, true, false, "Published; local artifact not found (publish to be safe)");
+            return new Result(true, true, false, "unknown");
 
         var mavenPath = groupId.replace('.', '/') + "/" + artifactId + "/" + version + "/" + artifactId + "-" + version + ".jar";
         boolean functional = !ArtifactCompare.isFunctionallySame(localJar, base + ".jar", mavenPath, null, cacheDir);
         return new Result(functional, true, functional,
-            functional ? "Published but functionally changed" : "Published and identical");
+            functional ? "changed" : "identical");
     }
 
     /// Finds the locally built main jar from a publication's artifacts only (no `Project`).

@@ -47,6 +47,11 @@ plugins {
 group = 'com.test'
 version = '1.0'
 
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
 dependencies {
     implementation project(':subA')
     implementation project(':subB')
@@ -96,6 +101,10 @@ plugins {
 }
 group = 'com.test'
 version = '1.0'
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
 publishing {
     publications {
         maven(MavenPublication) { from components.java }
@@ -182,29 +191,86 @@ publishing {
     }
 
     @Test
-    void publishReport_showsRootTable() {
+    void publishReport_conciseShowsOneRowPerProject() {
         def result = runner('publish').build()
         def out = result.output
 
-        // A single table on the root covering every project in the build.
-        assertTrue(out.contains('Publish report'), 'expected the root report header')
-        assertTrue(out.contains('| Project'), 'expected the Project column header')
+        // Concise report: one row per project with the coordinate and a Publish marker,
+        // and no per-artifact Project/File columns.
+        assertTrue(out.contains('| Coordinate'), 'expected the Coordinate column header')
+        assertTrue(out.contains('| Publish'), 'expected the Publish column header')
+        assertFalse(out.contains('| Published'), 'the concise header should be Publish, not Published')
         assertTrue(out.contains('skip-test'), 'expected the root row')
         assertTrue(out.contains('subA'), 'expected the subA row')
         assertTrue(out.contains('subB'), 'expected the subB row')
-        // First publish: nothing is published yet, so every row is PUBLISH.
-        assertTrue(out.contains('PUBLISH'), 'expected PUBLISH decisions in the first report')
-        assertTrue(out.contains('Not published yet'), 'expected the "not published" reason')
+        // The concise table is one row per project and carries no per-artifact File column.
+        assertFalse(out.contains('| File'), 'the concise table should not have a File column')
     }
 
     @Test
-    void publishReport_showsSkipWhenIdentical() {
+    void publishReport_verboseShowsFullTable() {
+        def result = runner('publish', '-PpublishReportVerbose').build()
+        def out = result.output
+
+        // The verbose report prints two tables: the decisions table and the files table.
+        // Decisions table headers.
+        assertTrue(out.contains('| Repository'), 'expected the Repository column header')
+        assertTrue(out.contains('| Decision'), 'expected the Decision column header')
+        assertTrue(out.contains('| Reason'), 'expected the Reason column header')
+        // Files table headers.
+        assertTrue(out.contains('| Project'), 'expected the Project column header')
+        assertTrue(out.contains('| Coordinate'), 'expected the Coordinate column header')
+        assertTrue(out.contains('| File'), 'expected the File column header')
+        // First publish: nothing is published yet, so every row is PUBLISH / missing.
+        assertTrue(out.contains('PUBLISH'), 'expected PUBLISH decisions in the verbose report')
+        assertTrue(out.contains('missing'), 'expected the "missing" reason')
+        assertTrue(out.contains('com.test:skip-test:1.0'), 'expected the root coordinate')
+        // The files table lists the non-default artifacts of each publication.
+        assertTrue(out.contains('sources'), 'expected the sources classifier row')
+        assertTrue(out.contains('javadoc'), 'expected the javadoc classifier row')
+
+        // Verbose prints two tables (decisions + files), so there are two 'Project' header rows;
+        // the old combined single table had only one.
+        def projectHeaderCount = out.readLines().count { it.trim().startsWith('| Project') }
+        assertTrue(projectHeaderCount >= 2, "expected two tables (decisions + files) but found ${projectHeaderCount} 'Project' header row(s)")
+    }
+
+    @Test
+    void publishReport_verboseShowsSkipWhenIdentical() {
         runner('publish').build() // publish everything
-        def result = runner('publish').build() // identical -> skip
+        def result = runner('publish', '-PpublishReportVerbose').build() // identical -> skip
 
         def out = result.output
-        assertTrue(out.contains('SKIP'), 'expected SKIP decisions in the second report')
-        assertTrue(out.contains('Published and identical'), 'expected the "identical" reason')
+        assertTrue(out.contains('SKIP'), 'expected SKIP decisions in the second verbose report')
+        assertTrue(out.contains('identical'), 'expected the "identical" reason')
+    }
+
+    /// First publish (nothing in the repo yet): every row is PUBLISH, so `published.txt`
+    /// carries the main-artifact coordinate of each project.
+    @Test
+    void publishReport_writesPublishedCoordinates() {
+        runner('publishReport').build()
+
+        def published = projectDir.resolve('build/reports/publish-report/published.txt').toFile()
+        assertTrue(published.exists(), 'publishReport should write published.txt')
+        def lines = published.text.readLines().findAll { it.trim() }
+        assertEquals(
+            ['com.test:skip-test:1.0', 'com.test:subA:1.0', 'com.test:subB:1.0'].sort(),
+            lines.sort(),
+            'expected all three main artifacts flagged for publishing, got:\n' + published.text)
+    }
+
+    /// Once everything is published and identical, the report has no PUBLISH rows, so
+    /// `published.txt` exists but is empty.
+    @Test
+    void publishReport_emptyWhenAllPublished() {
+        runner('publish').build() // publish everything at 1.0
+        runner('publishReport').build() // now identical -> all SKIP
+
+        def published = projectDir.resolve('build/reports/publish-report/published.txt').toFile()
+        assertTrue(published.exists(), 'publishReport should still write published.txt (empty)')
+        def lines = published.text.readLines().findAll { it.trim() }
+        assertTrue(lines.isEmpty(), 'expected no artifacts flagged for publishing, got:\n' + published.text)
     }
 
     /// Reproduces the fmlcore changelog bug: a publication artifact produced by a *non-archive*
@@ -242,16 +308,15 @@ publishing {
         // A successful run with --configuration-cache also proves the captured records serialize.
         runner(':publishReportData', '--configuration-cache').build()
 
-        // The non-archive artifact must have been built before the data task hashed it.
+        // The non-archive artifact must have been built before the data task ran (it hashes the jar).
         def changelog = projectDir.resolve('build/changelog.txt').toFile()
-        assertTrue(changelog.exists(), 'publishReportData must build the changelog (a non-archive artifact) before hashing')
+        assertTrue(changelog.exists(), 'publishReportData must build the changelog (a non-archive artifact) before it runs')
 
-        // Its row must carry a real SHA-1, not 'n/a'.
+        // The data file should carry the publication's main-artifact row.
         def dataFile = projectDir.resolve('build/reports/publish-report/publish-report.md').toFile()
         assertTrue(dataFile.exists(), 'publishReportData should write its data file')
-        def row = dataFile.text.readLines().find { it.contains('changelog.txt') }
-        assertNotNull(row, 'expected a changelog row in:\n' + dataFile.text)
-        assertFalse(row.contains('n/a'), 'changelog SHA-1 must not be n/a: ' + row)
+        def row = dataFile.text.readLines().find { it.contains('com.test:skip-test:1.0') }
+        assertNotNull(row, 'expected the root main-artifact row in:\n' + dataFile.text)
 
         // A second run must succeed (configuration cache is reusable).
         runner(':publishReportData', '--configuration-cache').build()

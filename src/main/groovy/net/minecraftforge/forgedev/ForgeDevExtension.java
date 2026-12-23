@@ -541,7 +541,8 @@ public abstract class ForgeDevExtension {
     ///   `task.onlyIf(forgedev.publishHelper().getUnpublished())`.
     /// - `getData()` — this project's `publishReportData` task.
     /// - `getReport()` — the `publishReport` task (this project's own data by default;
-    ///   on the root it automatically includes every sub-project).
+    ///   on the root it automatically includes every sub-project). Pass
+    ///   `-PpublishReportVerbose` to print the full per-artifact table instead of the concise one.
     ///
     /// The publish/skip decision lives in `PublishChanged` (single source of truth) so the
     /// `onlyIf` predicate and the report table share one implementation and never diverge.
